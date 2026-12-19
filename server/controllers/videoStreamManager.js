@@ -79,14 +79,15 @@ class VideoStreamManager extends EventEmitter {
     try {
       const devices = await this.executeCommand('ffmpeg -f avfoundation -list_devices true -i ""');
       
-      // Extract device index for USB Video
+      // Remember the device by NAME: AVFoundation's index order is not stable
+      // across ffmpeg processes, so index 1 can be the built-in camera next run.
       const lines = devices.split('\n');
       for (let line of lines) {
         if (line.includes('USB Video')) {
-          const match = line.match(/\[(\d+)\]\s*USB Video/);
+          const match = line.match(/\[(\d+)\]\s*(USB Video.*?)\s*$/);
           if (match) {
-            this.usbVideoIndex = match[1];
-            console.log(`Found USB Video at index: ${this.usbVideoIndex}`);
+            this.videoDeviceName = match[2];
+            console.log(`Found capture device "${this.videoDeviceName}" (currently index ${match[1]})`);
             return true;
           }
         }
@@ -97,6 +98,12 @@ class VideoStreamManager extends EventEmitter {
       console.log('Error checking capture device:', error.message);
       return false;
     }
+  }
+
+  // ffmpeg avfoundation input for the HDMI capture card, selected by name
+  // (never by index, and never defaulting to index 0 = built-in camera).
+  getCaptureInput() {
+    return `${this.videoDeviceName || 'USB Video'}:none`;
   }
 
   async startHDMICaptureStream() {
@@ -119,7 +126,7 @@ class VideoStreamManager extends EventEmitter {
         '-framerate', '30.000030',  // Full 30fps input
         '-video_size', '1920x1080',
         '-pixel_format', 'uyvy422',
-        '-i', `${this.usbVideoIndex || '0'}:none`,
+        '-i', this.getCaptureInput(),
         // Stable 30fps output with fast processing
         '-vf', 'scale=640:360:flags=fast_bilinear,fps=30',  // 30fps with compatible scaling
         '-f', 'image2pipe',
@@ -624,7 +631,7 @@ class VideoStreamManager extends EventEmitter {
           '-framerate', '30.000030',  // Use exact supported framerate
           '-video_size', '1920x1080',  // Full HD resolution
           '-pixel_format', 'uyvy422',  // Use supported pixel format
-          '-i', `${this.usbVideoIndex || '0'}:none`,
+          '-i', this.getCaptureInput(),
           '-frames:v', '1',  // Capture just one frame
           '-f', 'image2pipe',
           '-vcodec', 'mjpeg',
@@ -856,7 +863,7 @@ class VideoStreamManager extends EventEmitter {
         '-framerate', '10.000000',  // Lower framerate
         '-video_size', '720x480',  // 480p input
         '-pixel_format', 'uyvy422',  // Use supported pixel format
-        '-i', `${this.usbVideoIndex || '0'}:none`,  // Use :none for no audio
+        '-i', this.getCaptureInput(),  // Use :none for no audio
         // Ultra minimal preview
         '-vf', 'scale=240:135:flags=neighbor,fps=3',
         '-f', 'image2pipe',
