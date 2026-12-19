@@ -83,6 +83,35 @@ class PrinterController {
     }
   }
 
+  // The camera's HDMI frame has black letterbox bars (34 px top and bottom on
+  // the M50) that must not reach the print. Returns the picture area inside
+  // uniformly near-black border rows/columns (at most 15% per side), or null.
+  async findBlackBorders(imagePath) {
+    const { data, info } = await sharp(imagePath).greyscale().raw().toBuffer({ resolveWithObject: true });
+    const W = info.width, H = info.height;
+    const isBlackLine = (start, count, step) => {
+      let sum = 0, max = 0;
+      for (let k = 0, i = start; k < count; k++, i += step) {
+        sum += data[i];
+        if (data[i] > max) max = data[i];
+      }
+      return sum / count <= 16 && max <= 40;
+    };
+    const countFromEdge = (limit, isBar) => {
+      let n = 0;
+      while (n < limit && isBar(n)) n++;
+      return n;
+    };
+    const maxY = Math.floor(H * 0.15), maxX = Math.floor(W * 0.15);
+    const top = countFromEdge(maxY, y => isBlackLine(y * W, W, 1));
+    const bottom = countFromEdge(maxY, y => isBlackLine((H - 1 - y) * W, W, 1));
+    const left = countFromEdge(maxX, x => isBlackLine(x, H, W));
+    const right = countFromEdge(maxX, x => isBlackLine(W - 1 - x, H, W));
+
+    if (!top && !bottom && !left && !right) return null;
+    return { left, top, width: W - left - right, height: H - top - bottom };
+  }
+
   async getStatus() {
     return new Promise((resolve, reject) => {
       exec(`lpstat -p | grep ${this.printerName}`, (error, stdout, stderr) => {
@@ -158,7 +187,19 @@ class PrinterController {
       // - Postcard size: 1800x1200 pixels (6"x4" at 300 DPI)
       // - High-quality JPEG with proper color space
       
-      const { data, info } = await sharp(imagePath)
+      // Cropping the bars is cosmetic: if detection fails, print uncropped
+      let pipeline = sharp(imagePath);
+      try {
+        const box = await this.findBlackBorders(imagePath);
+        if (box) {
+          console.log(`Cropping black borders, picture area: ${box.width}x${box.height} at ${box.left},${box.top}`);
+          pipeline = pipeline.extract(box);
+        }
+      } catch (error) {
+        console.warn('Black border detection failed, printing uncropped:', error.message);
+      }
+
+      const { data, info } = await pipeline
         .resize(1800, 1200, {
           fit: 'cover',
           position: 'center'

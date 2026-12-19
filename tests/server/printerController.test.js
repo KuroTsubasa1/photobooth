@@ -8,6 +8,8 @@ const mockSharp = {
   jpeg: jest.fn().mockReturnThis(),
   toColorspace: jest.fn().mockReturnThis(),
   removeAlpha: jest.fn().mockReturnThis(),
+  greyscale: jest.fn().mockReturnThis(),
+  extract: jest.fn().mockReturnThis(),
   raw: jest.fn().mockReturnThis(),
   toBuffer: jest.fn().mockResolvedValue({
     data: Buffer.alloc(12),
