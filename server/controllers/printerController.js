@@ -15,16 +15,35 @@ class PrinterController {
   // Dye-sub prints on paper look much darker than the same pixels on a backlit
   // screen. A gamma curve (> 1) lifts shadows and midtones while keeping pure
   // black and white fixed. Operates in place on raw 8-bit pixel data.
-  applyPrintTone(pixels, gamma = this.printGamma) {
+  //
+  // The curve is applied to each pixel's luma, and R, G and B are scaled by the
+  // same factor: a per-channel curve pulls the channels together and washes
+  // colors out (gamma 1.4 cost a quarter of the saturation).
+  applyPrintTone(pixels, gamma = this.printGamma, channels = 3) {
     if (!Number.isFinite(gamma) || gamma <= 0 || gamma === 1) {
       return pixels;
     }
-    const lut = new Uint8Array(256);
+    const curve = new Float64Array(256);
     for (let v = 0; v < 256; v++) {
-      lut[v] = Math.round(255 * Math.pow(v / 255, 1 / gamma));
+      curve[v] = 255 * Math.pow(v / 255, 1 / gamma);
     }
-    for (let i = 0; i < pixels.length; i++) {
-      pixels[i] = lut[pixels[i]];
+
+    if (channels < 3) {
+      for (let i = 0; i < pixels.length; i++) {
+        pixels[i] = Math.round(curve[pixels[i]]);
+      }
+      return pixels;
+    }
+
+    for (let i = 0; i + 2 < pixels.length; i += channels) {
+      const r = pixels[i], g = pixels[i + 1], b = pixels[i + 2];
+      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (luma === 0) continue;
+      // Cap the gain so the brightest channel never clips (which would shift hue)
+      const gain = Math.min(curve[Math.round(luma)] / luma, 255 / Math.max(r, g, b));
+      pixels[i] = Math.min(255, Math.round(r * gain));
+      pixels[i + 1] = Math.min(255, Math.round(g * gain));
+      pixels[i + 2] = Math.min(255, Math.round(b * gain));
     }
     return pixels;
   }
@@ -149,7 +168,7 @@ class PrinterController {
         .raw()
         .toBuffer({ resolveWithObject: true });
 
-      this.applyPrintTone(data);
+      this.applyPrintTone(data, this.printGamma, info.channels);
       if (this.printGamma !== 1) {
         console.log(`Applied print tone correction (PRINT_GAMMA=${this.printGamma})`);
       }

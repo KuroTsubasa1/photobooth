@@ -56,7 +56,7 @@ async function renderPanel(photo, gamma, index) {
     .raw()
     .toBuffer({ resolveWithObject: true });
 
-  printerController.applyPrintTone(data, gamma); // same curve the real print path uses
+  printerController.applyPrintTone(data, gamma, info.channels); // same curve the real print path uses
 
   const current = gamma === printerController.printGamma ? ' (current)' : '';
   return sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
