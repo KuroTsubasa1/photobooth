@@ -7,8 +7,26 @@ const sharp = require('sharp');
 class PrinterController {
   constructor() {
     this.printerName = process.env.SELPHY_PRINTER_NAME || 'Canon_SELPHY';
+    this.printGamma = parseFloat(process.env.PRINT_GAMMA) || 1.0;
     this.printQueue = [];
     this.isPrinting = false;
+  }
+
+  // Dye-sub prints on paper look much darker than the same pixels on a backlit
+  // screen. A gamma curve (> 1) lifts shadows and midtones while keeping pure
+  // black and white fixed. Operates in place on raw 8-bit pixel data.
+  applyPrintTone(pixels, gamma = this.printGamma) {
+    if (!Number.isFinite(gamma) || gamma <= 0 || gamma === 1) {
+      return pixels;
+    }
+    const lut = new Uint8Array(256);
+    for (let v = 0; v < 256; v++) {
+      lut[v] = Math.round(255 * Math.pow(v / 255, 1 / gamma));
+    }
+    for (let i = 0; i < pixels.length; i++) {
+      pixels[i] = lut[pixels[i]];
+    }
+    return pixels;
   }
 
   async processImage(buffer) {
@@ -121,11 +139,22 @@ class PrinterController {
       // - Postcard size: 1800x1200 pixels (6"x4" at 300 DPI)
       // - High-quality JPEG with proper color space
       
-      await sharp(imagePath)
+      const { data, info } = await sharp(imagePath)
         .resize(1800, 1200, {
           fit: 'cover',
           position: 'center'
         })
+        .toColorspace('srgb')
+        .removeAlpha()
+        .raw()
+        .toBuffer({ resolveWithObject: true });
+
+      this.applyPrintTone(data);
+      if (this.printGamma !== 1) {
+        console.log(`Applied print tone correction (PRINT_GAMMA=${this.printGamma})`);
+      }
+
+      await sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } })
         .jpeg({
           quality: 95,
           progressive: false,
